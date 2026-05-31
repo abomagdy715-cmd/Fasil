@@ -8,7 +8,7 @@
 <meta name="theme-color" content="#0D0D0D"/>
 <link rel="manifest" id="mf"/>
 <link href="https://fonts.googleapis.com/css2?family=Tajawal:wght@400;500;700;800&display=swap" rel="stylesheet"/>
-<title>فاصل</title>
+<title>Fasil</title>
 <style>
 *{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
 :root{
@@ -749,14 +749,41 @@ function loadGroups() {
         '<div class="group-meta">'+pSnap.size+' أشخاص · '+eSnap.size+' مصروف</div>'+
         summary+'</div>';
     }));
-    el.innerHTML = cards.join("");
-    el.querySelectorAll(".group-card").forEach(card => {
-      card.onclick = (e) => {
-        if (e.target.closest(".gc-menu-btn,.gc-dropdown")) return;
-        const g = all.find(x => x.id === card.dataset.id);
-        openGroupAs(g, null, g.adminUid === currentUser.uid);
-      };
-    });
+      const activeEl = document.getElementById('groups-list-active');
+      const archivedEl = document.getElementById('groups-list-archived');
+      const activeCards = [], archivedCards = [];
+      cards.forEach((card, i) => {
+        if (all[i].archived) archivedCards.push({card, g: all[i]});
+        else activeCards.push({card, g: all[i]});
+      });
+      activeEl.innerHTML = activeCards.length
+        ? activeCards.map(x=>x.card).join('')
+        : '<div class="empty"><div class="empty-icon">&#128101;</div>مفيش مجموعات<br>أنشئ مجموعة جديدة</div>';
+      archivedEl.innerHTML = archivedCards.length
+        ? archivedCards.map(x=>'<div style="opacity:.6">'+x.card+'</div>').join('')
+        : '<div style="text-align:center;padding:1rem;color:var(--tx3);font-size:13px">مفيش مجموعات مؤرشفة</div>';
+      document.getElementById('show-archive-btn').style.display = archivedCards.length ? '' : 'none';
+      // copy pass buttons
+      [activeEl, archivedEl].forEach(function(el2) {
+        el2.querySelectorAll('.cp-btn').forEach(function(btn) {
+          btn.onclick = function(e) {
+            e.stopPropagation();
+            var p = btn.getAttribute('data-p');
+            navigator.clipboard.writeText(p).then(function(){ toast('✓ تم نسخ كلمة السر'); }).catch(function(){ prompt('انسخ:', p); });
+          };
+        });
+      });
+      [activeEl, archivedEl].forEach(container => {
+        container.querySelectorAll('.group-card').forEach(card => {
+          card.onclick = (e) => {
+            if (e.target.closest('.gc-menu-btn,.gc-dropdown,.cp-btn,a')) return;
+            const g = all.find(x => x.id === card.dataset.id);
+            if (!g) return;
+            if (g.archived) { toast('المجموعة مؤرشفة — أعد فتحها أولاً','عerror'); return; }
+            openGroupAs(g, null, g.adminUid === currentUser.uid);
+          };
+        });
+      });
   };
   onSnapshot(query(collection(db,"groups"),where("adminUid","==",currentUser.uid)), snap => { myGroups=snap.docs.map(d=>({...d.data(),id:d.id})); render(); });
   onSnapshot(query(collection(db,"groups"),where("members","array-contains",currentUser.uid)), snap => { memberGroups=snap.docs.map(d=>({...d.data(),id:d.id})); render(); });
