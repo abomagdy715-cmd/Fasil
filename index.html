@@ -25,6 +25,8 @@ body{font-family:'Tajawal',sans-serif;background:var(--bg);color:var(--tx);min-h
 .screen{display:none;min-height:100vh}
 .screen.on{display:flex;flex-direction:column}
 
+button:disabled{opacity:.5}
+
 /* Toast */
 #toast{position:fixed;bottom:100px;left:50%;transform:translateX(-50%) translateY(20px);background:var(--sur2);color:var(--tx);padding:10px 20px;border-radius:20px;font-size:13px;font-weight:600;z-index:9999;opacity:0;transition:all .3s;pointer-events:none;white-space:nowrap;border:1px solid var(--bd2);box-shadow:0 4px 20px rgba(0,0,0,.4)}
 #toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
@@ -471,7 +473,7 @@ select option{background:var(--bg3)}
     <div id="pay-card" class="card" style="display:none">
       <div class="fg">
         <div class="fl fg-full">
-          <label>⟳ من دفع لمين؟</label>
+          <label id="pay-row-lbl">⟳ من دفع لمين؟</label>
           <div class="pay-row">
             <select id="pay-from"></select>
             <span style="color:var(--tx3);font-size:20px;flex-shrink:0">←</span>
@@ -554,6 +556,15 @@ function toast(msg, type) {
 function esc(v) { return String(v ?? "").replace(/[&<>"']/g, c => "&#" + c.charCodeAt(0) + ";"); }
 function showErr(el, msg) { el.textContent = msg; el.style.display = "block"; }
 function hideErr(el) { el.style.display = "none"; }
+// يعطّل الزر أثناء الحفظ حتى لا يتسجل مرتين
+function onSave(btn, fn) {
+  btn.onclick = async () => {
+    btn.disabled = true;
+    try { await fn(); }
+    catch(e) { console.error(e); toast("حصل خطأ، حاول تاني","error"); }
+    finally { btn.disabled = false; }
+  };
+}
 
 // ── SCREENS ──
 function showScreen(id) {
@@ -643,6 +654,7 @@ document.getElementById("member-btn").onclick = async () => {
   const snap = await getDocs(q);
   if (snap.empty) { showErr(errEl, "كلمة السر دي مش موجودة"); return; }
   const groupData = { ...snap.docs[0].data(), id: snap.docs[0].id };
+  if (groupData.archived) { showErr(errEl, "المجموعة مؤرشفة — كلّم الأدمن"); return; }
   const pSnap = await getDocs(collection(db, "groups/" + groupData.id + "/people"));
   const names = pSnap.docs.map(d => d.data().name);
   if (!names.includes(name)) { showErr(errEl, "الاسم ده مش موجود في المجموعة"); return; }
@@ -663,7 +675,7 @@ onAuthStateChanged(auth, async user => {
     if (ms) {
       const { name, groupId } = JSON.parse(ms);
       const gSnap = await getDoc(doc(db, "groups", groupId));
-      if (gSnap.exists()) { openGroupAs({ ...gSnap.data(), id: gSnap.id }, name, false); return; }
+      if (gSnap.exists() && !gSnap.data().archived) { openGroupAs({ ...gSnap.data(), id: gSnap.id }, name, false); return; }
     }
     showScreen("auth-screen");
   }
@@ -870,7 +882,7 @@ window.gcDelete = async (e, gid) => {
 // ── NEW GROUP ──
 document.getElementById("new-group-btn").onclick = () => document.getElementById("ng-modal").classList.add("on");
 document.getElementById("ng-cancel-btn").onclick = () => document.getElementById("ng-modal").classList.remove("on");
-document.getElementById("ng-create-btn").onclick = async () => {
+onSave(document.getElementById("ng-create-btn"), async () => {
   const name = document.getElementById("ng-name").value.trim();
   const pass = document.getElementById("ng-pass").value.trim();
   const errEl = document.getElementById("ng-err");
@@ -889,7 +901,7 @@ document.getElementById("ng-create-btn").onclick = async () => {
   document.getElementById("ng-pass").value = "";
   document.getElementById("ng-modal").classList.remove("on");
   toast("✓ تم إنشاء المجموعة");
-};
+});
 
 // ── OPEN GROUP ──
 function openGroupAs(group, memberName, admin) {
@@ -932,6 +944,10 @@ function goTab(name) {
 }
 
 // ── PEOPLE ──
+function isPersonUsed(name, exps, pays) {
+  return exps.some(e => e.payer===name || (e.split||[]).includes(name) || (e.deductions||[]).some(d => d.person===name || (d.onPeople||[]).includes(name)))
+    || pays.some(p => p.from===name || p.to===name);
+}
 function renderPeople() {
   const el = document.getElementById("people-chips");
   if (!people.length) { el.innerHTML='<span style="font-size:12px;color:var(--tx3)">لا يوجد أشخاص بعد...</span>'; return; }
@@ -940,11 +956,17 @@ function renderPeople() {
     return '<div class="chip"><div class="chip-av">'+esc(p.charAt(0))+'</div>'+esc(p)+del+'</div>';
   }).join("");
   if (isAdmin) el.querySelectorAll(".chip-del").forEach(btn => {
-    btn.onclick = async () => { if(!confirm("حذف "+btn.dataset.name+"؟")) return; await deleteDoc(doc(db,"groups/"+currentGroup.id+"/people",btn.dataset.name)); };
+    onSave(btn, async () => {
+      const name = btn.dataset.name, base = "groups/"+currentGroup.id;
+      if(!confirm("حذف "+name+"؟")) return;
+      const [exps, pays] = await Promise.all(["expenses","payments"].map(async c => (await getDocs(collection(db,base+"/"+c))).docs.map(d=>d.data())));
+      if (isPersonUsed(name, exps, pays)) { toast("مينفعش تحذف "+name+" — عليه مصاريف أو دفعات مسجلة","error"); return; }
+      await deleteDoc(doc(db,base+"/people",name));
+    });
   });
 }
-document.getElementById("add-person-btn").onclick = addPerson;
-document.getElementById("person-input").addEventListener("keydown", e => { if(e.key==="Enter") addPerson(); });
+onSave(document.getElementById("add-person-btn"), addPerson);
+document.getElementById("person-input").addEventListener("keydown", e => { if(e.key==="Enter") document.getElementById("add-person-btn").click(); });
 async function addPerson() {
   const inp = document.getElementById("person-input");
   const name = inp.value.trim();
@@ -1068,7 +1090,7 @@ function updatePreview(){
 }
 document.getElementById("exp-amount").oninput=updatePreview;
 
-document.getElementById("add-exp-btn").onclick = async () => {
+onSave(document.getElementById("add-exp-btn"), async () => {
   const name=document.getElementById("exp-name").value.trim();
   const amount=parseFloat(document.getElementById("exp-amount").value);
   const payer=document.getElementById("exp-payer").value;
@@ -1102,7 +1124,7 @@ document.getElementById("add-exp-btn").onclick = async () => {
   renderSplitChips(people);
   toast("✓ تم إضافة المصروف");
   document.getElementById("tab-expenses").click();
-};
+});
 
 // ── EXPENSES ──
 function renderExpenses(){
@@ -1160,13 +1182,9 @@ function calcBalances(ppl=people, exps=expenses, pays=payments){
     deds.forEach(d=>{if(d.onPeople&&d.onPeople.length){const s2=d.amount/d.onPeople.length;d.onPeople.forEach(p=>{bal[p]=(bal[p]||0)-s2})}});
   });
   pays.forEach(p=>{
-    if (p.type === "dep" || p.to === "__deposit__") {
-      // إيداع: يزيد رصيد الشخص فقط (مش بيخصم من أحد)
-      bal[p.from]=(bal[p.from]||0)+p.amount;
-    } else {
-      bal[p.from]=(bal[p.from]||0)+p.amount;
-      if(bal[p.to]!==undefined) bal[p.to]=(bal[p.to]||0)-p.amount;
-    }
+    bal[p.from]=(bal[p.from]||0)+p.amount;
+    // إيداع قديم بدون مستلم: مش معروف يتخصم من مين
+    if (p.to !== "__deposit__") bal[p.to]=(bal[p.to]||0)-p.amount;
   });
   return bal;
 }
@@ -1232,40 +1250,23 @@ window.setPayType = function(type) {
   payType = type;
   document.getElementById("type-pay").classList.toggle("on", type==="pay");
   document.getElementById("type-dep").classList.toggle("on", type==="dep");
-  // إخفاء/إظهار المستلم
-  const toRow = document.getElementById("pay-to").closest(".pay-row");
-  if (type === "dep") {
-    document.getElementById("pay-to").closest(".pay-row").style.opacity = ".3";
-    document.getElementById("pay-to").closest(".pay-row").style.pointerEvents = "none";
-  } else {
-    document.getElementById("pay-to").closest(".pay-row").style.opacity = "";
-    document.getElementById("pay-to").closest(".pay-row").style.pointerEvents = "";
-  }
+  document.getElementById("pay-row-lbl").textContent = type==="dep" ? "⟳ من أودع، والفلوس مع مين؟" : "⟳ من دفع لمين؟";
 };
 
-document.getElementById("add-pay-btn").onclick=async()=>{
+onSave(document.getElementById("add-pay-btn"), async () => {
   const from=document.getElementById("pay-from").value;
   const amount=parseFloat(document.getElementById("pay-amount").value);
   const date=document.getElementById("pay-date").value;
   if(!from||!amount||amount<=0){toast("اكمل بيانات الدفعة","error");return}
   
-  let to, label;
-  if (payType === "dep") {
-    // إيداع — يتحسب كإن الشخص دفع للمجموعة (رصيد موجب له)
-    to = "__deposit__";
-    label = "إيداع";
-  } else {
-    to = document.getElementById("pay-to").value;
-    if(from===to){toast("الدافع والمستلم نفس الشخص!","error");return}
-    label = "دفع";
-  }
-  
+  const to=document.getElementById("pay-to").value;
+  if(from===to){toast("الدافع والمستلم نفس الشخص!","error");return}
   const id=Date.now().toString();
   await setDoc(doc(db,"groups/"+currentGroup.id+"/payments",id),{id,from,to,amount,date,type:payType,ts:Date.now()});
   document.getElementById("pay-amount").value="";
-  toast("✓ تم تسجيل "+label);
+  toast("✓ تم تسجيل "+(payType==="dep"?"إيداع":"دفع"));
   renderResult();
-};
+});
 
 function renderPayLog(){
   const el=document.getElementById("pay-log");
@@ -1274,8 +1275,9 @@ function renderPayLog(){
     payments.map(p=>{
       const del=isAdmin?'<button class="pi-del" data-id="'+esc(p.id)+'">🗑</button>':"";
       const isDeposit = p.type==="dep" || p.to==="__deposit__";
-      const word = isDeposit ? "أودع في المجموعة" : "دفع لـ";
-      const toSpan = isDeposit ? "" : '<span class="pi-to">'+esc(p.to)+'</span>';
+      const noHolder = p.to==="__deposit__";
+      const word = noHolder ? "أودع في المجموعة ⚠️ بدون مستلم — احذفه وسجّله من جديد" : isDeposit ? "أودع في المجموعة، الفلوس مع" : "دفع لـ";
+      const toSpan = noHolder ? "" : '<span class="pi-to">'+esc(p.to)+'</span>';
       const icon = isDeposit ? "💰" : "💸";
       return '<div class="plog-item">'+icon+' <span class="pi-from">'+esc(p.from)+'</span><span class="pi-word">'+word+'</span>'+toSpan+'<span class="pi-amt">'+p.amount.toFixed(2)+' ر</span><span class="pi-date">'+esc(p.date)+'</span>'+del+'</div>';
     }).join("");
@@ -1294,11 +1296,11 @@ window.openEditModal = function(expId) {
   document.getElementById("edit-name").value = exp.name;
   document.getElementById("edit-amount").value = exp.amount;
   document.getElementById("edit-date").value = exp.date || "";
-  document.getElementById("edit-payer").innerHTML = people.map(p => '<option value="'+esc(p)+'"'+(p===exp.payer?' selected':'')+'>'+esc(p)+'</option>').join("");
+  document.getElementById("edit-payer").innerHTML = [...new Set([...people, exp.payer])].map(p => '<option value="'+esc(p)+'"'+(p===exp.payer?' selected':'')+'>'+esc(p)+'</option>').join("");
   // split chips
   const sc = document.getElementById("edit-split-chips");
   sc.innerHTML = "";
-  people.forEach(p => {
+  [...new Set([...people, ...(exp.split||[])])].forEach(p => {
     const d = document.createElement("div");
     d.textContent = p;
     if ((exp.split||[]).includes(p)) d.classList.add("on");
@@ -1316,7 +1318,7 @@ document.getElementById("edit-cancel-btn").onclick = () => {
   editingExpenseId = null;
 };
 
-document.getElementById("edit-save-btn").onclick = async () => {
+onSave(document.getElementById("edit-save-btn"), async () => {
   if (!editingExpenseId) return;
   const name = document.getElementById("edit-name").value.trim();
   const amount = parseFloat(document.getElementById("edit-amount").value);
@@ -1334,7 +1336,7 @@ document.getElementById("edit-save-btn").onclick = async () => {
   document.getElementById("edit-overlay").classList.remove("on");
   editingExpenseId = null;
   toast("✓ تم تعديل المصروف");
-};
+});
 
 // ══ REPORT ══
 document.getElementById("report-btn").onclick = () => showReport();
@@ -1425,7 +1427,7 @@ function renderReport() {
       }
       if (paysReceived > 0) {
         html += '<div style="display:flex;justify-content:space-between;align-items:center;padding:8px 12px;background:var(--greenbg);border-radius:var(--rss)">';
-        html += '<span style="font-size:12px;color:var(--greentx)">💰 استلم تسوية</span>';
+        html += '<span style="font-size:12px;color:var(--greentx)">💰 استلم تسوية أو إيداع</span>';
         html += '<span style="font-size:14px;font-weight:700;color:var(--greentx)">+'+paysReceived.toFixed(2)+' ر</span>';
         html += '</div>';
       }
