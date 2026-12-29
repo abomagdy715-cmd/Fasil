@@ -1346,6 +1346,7 @@ onSave(document.getElementById("edit-save-btn"), async () => {
   if (!name || !amount || amount <= 0) { toast("اكتب الاسم والمبلغ","error"); return; }
   const err = oldExp.useManual ? manualSplitsError(manualSplits, amount) : split.length ? "" : "اختر على مين يتوزع";
   if (err) { toast(err,"error"); return; }
+  if (!oldExp.useManual && (oldExp.deductions||[]).reduce((s,d)=>s+d.amount,0) >= amount) { toast("مجموع الخصومات أكبر من المبلغ!","error"); return; }
   await setDoc(doc(db,"groups/"+currentGroup.id+"/expenses",editingExpenseId), {
     ...oldExp, name, amount, payer, date, split, manualSplits, deductions: oldExp.useManual ? [] : oldExp.deductions || [], ts: oldExp.ts
   });
