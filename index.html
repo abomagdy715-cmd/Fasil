@@ -722,6 +722,7 @@ function loadGroups() {
           summary += '<div onclick="event.stopPropagation()" style="display:flex;align-items:center;gap:6px;margin-top:8px;padding:7px 10px;background:var(--gold4);border-radius:var(--rss);border:1px solid rgba(212,168,67,.2)">';
           summary += '<span style="font-size:11px;color:var(--tx2)">&#128273; كلمة السر:</span>';
           summary += '<span style="font-size:12px;font-weight:700;color:var(--gold);flex:1">' + gpass + '</span>';
+          summary += '<button type="button" class="cp-btn" data-p="' + gpass.replace(/&/g,'&amp;').replace(/"/g,'&quot;') + '" style="background:none;color:var(--gold);border:1px solid var(--gold);border-radius:6px;padding:4px 10px;font-size:11px;cursor:pointer;font-family:inherit">نسخ</button>';
           summary += '<a href="https://wa.me/?text=' + waMsg + '" target="_blank" onclick="event.stopPropagation()" style="background:#25D366;color:#fff;border:none;border-radius:6px;padding:4px 10px;font-size:11px;cursor:pointer;font-family:Tajawal,sans-serif;font-weight:600;text-decoration:none;white-space:nowrap;flex-shrink:0">&#128279; شير</a>';
           summary += '</div>';
         }
@@ -779,7 +780,7 @@ function loadGroups() {
             if (e.target.closest('.gc-menu-btn,.gc-dropdown,.cp-btn,a')) return;
             const g = all.find(x => x.id === card.dataset.id);
             if (!g) return;
-            if (g.archived) { toast('المجموعة مؤرشفة — أعد فتحها أولاً','عerror'); return; }
+            if (g.archived) { toast('المجموعة مؤرشفة — أعد فتحها أولاً','error'); return; }
             openGroupAs(g, null, g.adminUid === currentUser.uid);
           };
         });
