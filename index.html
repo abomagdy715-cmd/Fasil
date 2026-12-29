@@ -252,6 +252,14 @@ select option{background:var(--bg3)}
 .divider{height:1px;background:var(--bd);margin:1rem 0}
 .loading{text-align:center;padding:3rem;color:var(--tx3);font-size:14px}
 
+/* Archive */
+.archive-toggle{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--tx2);cursor:pointer;margin-bottom:.75rem;background:none;border:none;font-family:'Tajawal',sans-serif;padding:0}
+.archive-toggle:hover{color:var(--tx)}
+
+/* Whatsapp */
+.wa-btn{background:#25D366;color:#fff;border:none;border-radius:var(--rss);padding:6px 12px;font-size:12px;font-weight:600;cursor:pointer;font-family:'Tajawal',sans-serif;display:flex;align-items:center;gap:4px;white-space:nowrap}
+.wa-btn:active{opacity:.8}
+
 /* Skeleton */
 @keyframes shimmer{0%{background-position:-200% 0}100%{background-position:200% 0}}
 .skel{background:linear-gradient(90deg,var(--sur) 25%,var(--sur2) 50%,var(--sur) 75%);background-size:200% 100%;animation:shimmer 1.4s infinite;border-radius:var(--rss)}
@@ -542,7 +550,7 @@ document.getElementById("dash-logo").src = LOGO;
 // ── STATE ──
 let currentUser = null, currentGroup = null, isAdmin = false;
 let people = [], expenses = [], payments = [];
-let unsubP, unsubE, unsubPay, unsubG;
+let unsubP, unsubE, unsubPay, unsubG, renderGroups;
 
 // ── TOAST ──
 let toastTimer;
@@ -694,7 +702,7 @@ document.getElementById("logout-btn").onclick = () => signOut(auth);
 function loadGroups() {
   const el = document.getElementById("groups-list-active"); // placeholder
   let myGroups = [];
-  const render = async () => {
+  renderGroups = async () => {
     const all = myGroups;
     if (!all.length) {
       el.innerHTML = '<div class="empty"><div class="empty-icon">👥</div>مفيش مجموعات بعد<br>أنشئ مجموعة جديدة</div>';
@@ -799,7 +807,7 @@ function loadGroups() {
   unsubG = onSnapshot(query(collection(db,"groups"),where("adminUid","==",currentUser.uid)), snap => {
     myGroups = snap.docs.map(d=>({...d.data(),id:d.id}));
     snap.docChanges().filter(c => c.type==="added").forEach(c => ensureCode({...c.doc.data(),id:c.doc.id}));
-    render();
+    renderGroups();
   });
 }
 
@@ -940,7 +948,7 @@ function openGroupAs(group, memberName, admin) {
 document.getElementById("back-btn").onclick = () => {
   if (unsubP) unsubP(); if (unsubE) unsubE(); if (unsubPay) unsubPay();
   if (!currentUser) { sessionStorage.removeItem("fasil_member"); showScreen("auth-screen"); document.getElementById("tab-member").click(); }
-  else showScreen("dash-screen");
+  else { showScreen("dash-screen"); renderGroups(); }
 };
 
 // ── TABS ──
@@ -1055,7 +1063,7 @@ function updateManualPreview() {
 
 function renderAddForm() {
   document.getElementById("exp-payer").innerHTML = people.map(p=>'<option value="'+esc(p)+'">'+esc(p)+'</option>').join("");
-  if (!document.getElementById("exp-date").value) document.getElementById("exp-date").value = new Date().toISOString().split("T")[0];
+  if (!document.getElementById("exp-date").value) document.getElementById("exp-date").value = new Date().toLocaleDateString("en-CA");
   document.getElementById("deductions-list").innerHTML="";
   document.getElementById("shared-preview").style.display="none";
   setSplitType("equal");
@@ -1254,7 +1262,7 @@ function renderResult(){
     pf.innerHTML=people.map(p=>'<option value="'+esc(p)+'">'+esc(p)+'</option>').join("");
     pt.innerHTML=people.map(p=>'<option value="'+esc(p)+'">'+esc(p)+'</option>').join("");
     if(people.includes(cf))pf.value=cf;if(people.includes(ct))pt.value=ct;
-    if(!document.getElementById("pay-date").value)document.getElementById("pay-date").value=new Date().toISOString().split("T")[0];
+    if(!document.getElementById("pay-date").value)document.getElementById("pay-date").value=new Date().toLocaleDateString("en-CA");
   }
   renderPayLog();
 }
@@ -1540,16 +1548,6 @@ function exportPDF() {
     .td-amount{font-weight:700;color:#D4A843}
 
     .footer{text-align:center;padding:24px;color:#555250;font-size:11px;border-top:1px solid rgba(255,255,255,.07);margin-top:32px}
-
-/* Archive */
-.archive-badge{background:rgba(255,255,255,.05);color:var(--tx3);border:1px solid var(--bd);border-radius:8px;padding:2px 8px;font-size:10px;font-weight:600}
-.archived-card{opacity:.6}
-.archive-toggle{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--tx2);cursor:pointer;margin-bottom:.75rem;background:none;border:none;font-family:'Tajawal',sans-serif;padding:0}
-.archive-toggle:hover{color:var(--tx)}
-
-/* Whatsapp */
-.wa-btn{background:#25D366;color:#fff;border:none;border-radius:var(--rss);padding:6px 12px;font-size:12px;font-weight:600;cursor:pointer;font-family:'Tajawal',sans-serif;display:flex;align-items:center;gap:4px;white-space:nowrap}
-.wa-btn:active{opacity:.8}
 
     @media print{
       body{background:#fff;color:#1a1a18}
