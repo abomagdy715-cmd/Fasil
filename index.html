@@ -374,7 +374,7 @@ select option{background:var(--bg3)}
       <div class="fl"><label>💰 المبلغ</label><input type="number" id="edit-amount" placeholder="0.00" min="0" step="0.01"/></div>
       <div class="fl"><label>📅 التاريخ</label><input type="date" id="edit-date"/></div>
       <div class="fl fg-full"><label>💳 من دفع؟</label><select id="edit-payer"></select></div>
-      <div class="fl fg-full"><label>👥 يتوزع على</label><div class="sc" id="edit-split-chips"></div></div>
+      <div class="fl fg-full"><label>👥 يتوزع على</label><div class="sc" id="edit-split-chips"></div><div id="edit-manual-splits"></div></div>
     </div>
     <button class="btn-p" id="edit-save-btn">💾 حفظ التعديل</button>
     <button class="modal-cancel" id="edit-cancel-btn" style="margin-top:8px;width:100%">إلغاء</button>
@@ -426,7 +426,7 @@ select option{background:var(--bg3)}
         <div class="fl"><label>💰 المبلغ الكلي</label><input type="number" id="exp-amount" placeholder="0.00" min="0" step="0.01"/></div>
         <div class="fl"><label>📅 التاريخ</label><input type="date" id="exp-date"/></div>
         <div class="fl fg-full"><label>💳 من دفع؟</label><select id="exp-payer"></select></div>
-        <div class="fl fg-full">
+        <div class="fl fg-full" id="deduct-section">
           <label>✂️ خصومات شخصية <span style="font-weight:400;color:var(--tx3);font-size:10px">(اختياري)</span></label>
           <div id="deductions-list"></div>
           <button class="btn-sm" id="add-deduct-btn">+ إضافة خصم شخصي</button>
@@ -550,6 +550,8 @@ function toast(msg, type) {
   toastTimer = setTimeout(() => { t.className = ""; }, 2500);
 }
 
+// كل نص من المستخدمين يمر من هنا قبل innerHTML
+function esc(v) { return String(v ?? "").replace(/[&<>"']/g, c => "&#" + c.charCodeAt(0) + ";"); }
 function showErr(el, msg) { el.textContent = msg; el.style.display = "block"; }
 function hideErr(el) { el.style.display = "none"; }
 
@@ -695,18 +697,8 @@ function loadGroups() {
       const pays = paySnap.docs.map(d => d.data());
       const total = exps.reduce((s,e) => s + (e.amount||0), 0);
       const lastExp = [...exps].sort((a,b) => (b.ts||0)-(a.ts||0))[0];
-      const bal = {};
-      ppl.forEach(p => bal[p] = 0);
-      exps.forEach(e => {
-        const deds = e.deductions||[];
-        const td = deds.reduce((s,d)=>s+d.amount,0);
-        const sh = (e.amount||0)-td;
-        if(e.payer) bal[e.payer]=(bal[e.payer]||0)+(e.amount||0);
-        (e.split||[]).forEach(p=>{bal[p]=(bal[p]||0)-sh/((e.split||[]).length||1)});
-        deds.forEach(d=>{if(d.onPeople&&d.onPeople.length){const s2=d.amount/d.onPeople.length;d.onPeople.forEach(p=>{bal[p]=(bal[p]||0)-s2})}});
-      });
-      pays.forEach(p=>{if(p.from)bal[p.from]=(bal[p.from]||0)+(p.amount||0);if(p.to)bal[p.to]=(bal[p.to]||0)-(p.amount||0)});
-      const debtors = Object.entries(bal).filter(([,b])=>b<-0.01).map(([n,b])=>n+": "+Math.abs(b).toFixed(0)+" ر").join(" · ");
+      const bal = calcBalances(ppl, exps, pays);
+      const debtors = Object.entries(bal).filter(([,b])=>b<-0.01).map(([n,b])=>esc(n)+": "+Math.abs(b).toFixed(0)+" ر").join(" · ");
       const allSettled = ppl.length>0 && Object.values(bal).every(b=>Math.abs(b)<0.01);
       let summary = "";
         if (isMine) {
@@ -721,32 +713,32 @@ function loadGroups() {
           ].join('\n'));
           summary += '<div onclick="event.stopPropagation()" style="display:flex;align-items:center;gap:6px;margin-top:8px;padding:7px 10px;background:var(--gold4);border-radius:var(--rss);border:1px solid rgba(212,168,67,.2)">';
           summary += '<span style="font-size:11px;color:var(--tx2)">&#128273; كلمة السر:</span>';
-          summary += '<span style="font-size:12px;font-weight:700;color:var(--gold);flex:1">' + gpass + '</span>';
-          summary += '<button type="button" class="cp-btn" data-p="' + gpass.replace(/&/g,'&amp;').replace(/"/g,'&quot;') + '" style="background:none;color:var(--gold);border:1px solid var(--gold);border-radius:6px;padding:4px 10px;font-size:11px;cursor:pointer;font-family:inherit">نسخ</button>';
+          summary += '<span style="font-size:12px;font-weight:700;color:var(--gold);flex:1">' + esc(gpass) + '</span>';
+          summary += '<button type="button" class="cp-btn" data-p="' + esc(gpass) + '" style="background:none;color:var(--gold);border:1px solid var(--gold);border-radius:6px;padding:4px 10px;font-size:11px;cursor:pointer;font-family:inherit">نسخ</button>';
           summary += '<a href="https://wa.me/?text=' + waMsg + '" target="_blank" onclick="event.stopPropagation()" style="background:#25D366;color:#fff;border:none;border-radius:6px;padding:4px 10px;font-size:11px;cursor:pointer;font-family:Tajawal,sans-serif;font-weight:600;text-decoration:none;white-space:nowrap;flex-shrink:0">&#128279; شير</a>';
           summary += '</div>';
         }
         if (total > 0) {
         summary += '<div class="gc-summary">';
         summary += '<div class="gc-row"><span class="gc-lbl">💰 الإجمالي</span><span class="gc-val">'+total.toFixed(2)+' ر</span></div>';
-        if (lastExp) summary += '<div class="gc-row"><span class="gc-lbl">📋 آخر مصروف</span><span class="gc-val">'+lastExp.name+'</span></div>';
+        if (lastExp) summary += '<div class="gc-row"><span class="gc-lbl">📋 آخر مصروف</span><span class="gc-val">'+esc(lastExp.name)+'</span></div>';
         if (allSettled) summary += '<div class="gc-settled">✅ الحسابات متساوية</div>';
         else if (debtors) summary += '<div class="gc-row"><span class="gc-lbl">🔴 عليهم</span><span class="gc-val gc-debt">'+debtors+'</span></div>';
         summary += '</div>';
       }
       const menuHtml = isMine
-        ? '<button class="gc-menu-btn" onclick="gcMenu(event,\''+g.id+'\')">⋮</button>'+
-          '<div class="gc-dropdown" id="menu-'+g.id+'">'+
-          '<button onclick="gcEditName(event,\''+g.id+'\',\''+g.name+'\')">✏️ تغيير الاسم</button>'+
-          '<button onclick="gcEditPass(event,\''+g.id+'\',\''+g.memberPass+'\')">🔑 تغيير كلمة السر</button>'+
-          (!g.memberPass.includes('-') ? '<button onclick="gcRenewPass(event,\''+g.id+'\',\''+g.memberPass+'\')">🔄 تأمين كلمة السر</button>' : '')+
-          '<button onclick="gcArchive(event,\''+g.id+'\','+JSON.stringify(g.archived||false)+')">📦 '+(g.archived?'إلغاء الأرشفة':'أرشفة المجموعة')+'</button>'+
-          '<button class="gc-del-opt" onclick="gcDelete(event,\''+g.id+'\')">🗑 حذف المجموعة</button>'+
+        ? '<button class="gc-menu-btn" data-id="'+esc(g.id)+'" onclick="gcMenu(event,this.dataset.id)">⋮</button>'+
+          '<div class="gc-dropdown" id="menu-'+esc(g.id)+'">'+
+          '<button data-id="'+esc(g.id)+'" data-cur="'+esc(g.name)+'" onclick="gcEditName(event,this.dataset.id,this.dataset.cur)">✏️ تغيير الاسم</button>'+
+          '<button data-id="'+esc(g.id)+'" data-cur="'+esc(g.memberPass)+'" onclick="gcEditPass(event,this.dataset.id,this.dataset.cur)">🔑 تغيير كلمة السر</button>'+
+          (!g.memberPass.includes('-') ? '<button data-id="'+esc(g.id)+'" data-cur="'+esc(g.memberPass)+'" onclick="gcRenewPass(event,this.dataset.id,this.dataset.cur)">🔄 تأمين كلمة السر</button>' : '')+
+          '<button data-id="'+esc(g.id)+'" onclick="gcArchive(event,this.dataset.id,'+!!g.archived+')">📦 '+(g.archived?'إلغاء الأرشفة':'أرشفة المجموعة')+'</button>'+
+          '<button class="gc-del-opt" data-id="'+esc(g.id)+'" onclick="gcDelete(event,this.dataset.id)">🗑 حذف المجموعة</button>'+
           '</div>'
         : '';
-      return '<div class="group-card" data-id="'+g.id+'">'+
+      return '<div class="group-card" data-id="'+esc(g.id)+'">'+
         menuHtml+
-        '<div class="gc-top">'+badge+'<div class="group-name">'+g.name+'</div></div>'+
+        '<div class="gc-top">'+badge+'<div class="group-name">'+esc(g.name)+'</div></div>'+
         '<div class="group-meta">'+pSnap.size+' أشخاص · '+eSnap.size+' مصروف</div>'+
         summary+'</div>';
     }));
@@ -944,8 +936,8 @@ function renderPeople() {
   const el = document.getElementById("people-chips");
   if (!people.length) { el.innerHTML='<span style="font-size:12px;color:var(--tx3)">لا يوجد أشخاص بعد...</span>'; return; }
   el.innerHTML = people.map(p => {
-    const del = isAdmin ? '<button class="chip-del" data-name="'+p+'">×</button>' : '';
-    return '<div class="chip"><div class="chip-av">'+p.charAt(0)+'</div>'+p+del+'</div>';
+    const del = isAdmin ? '<button class="chip-del" data-name="'+esc(p)+'">×</button>' : '';
+    return '<div class="chip"><div class="chip-av">'+esc(p.charAt(0))+'</div>'+esc(p)+del+'</div>';
   }).join("");
   if (isAdmin) el.querySelectorAll(".chip-del").forEach(btn => {
     btn.onclick = async () => { if(!confirm("حذف "+btn.dataset.name+"؟")) return; await deleteDoc(doc(db,"groups/"+currentGroup.id+"/people",btn.dataset.name)); };
@@ -972,31 +964,45 @@ window.setSplitType = function(type) {
   document.getElementById("split-type-manual").classList.toggle("on", type==="manual");
   document.getElementById("split-equal-section").style.display = type==="equal" ? "" : "none";
   document.getElementById("split-manual-section").style.display = type==="manual" ? "" : "none";
+  document.getElementById("deduct-section").style.display = type==="manual" ? "none" : "";
   if (type==="manual") renderManualSplits();
   updatePreview();
 };
 
+function manualRows(names, splits) {
+  return names.map(p => {
+    const cur = splits.find(x => x.name === p);
+    return '<div style="display:flex;align-items:center;gap:8px;margin-bottom:6px">' +
+    '<span style="flex:1;font-size:13px;color:var(--tx)">' + esc(p) + '</span>' +
+    '<input type="number" class="manual-inp" data-name="' + esc(p) + '" value="' + (cur ? esc(cur.amount) : '') + '" placeholder="0.00" min="0" step="0.01" style="width:100px;height:36px;font-size:13px"/>' +
+    '<span style="font-size:12px;color:var(--tx2)">ر</span>' +
+    '</div>';
+  }).join("");
+}
+
 function renderManualSplits() {
   const el = document.getElementById("manual-splits");
-  el.innerHTML = people.map(p =>
-    '<div style="display:flex;align-items:center;gap:8px;margin-bottom:6px">' +
-    '<span style="flex:1;font-size:13px;color:var(--tx)">' + p + '</span>' +
-    '<input type="number" class="manual-inp" data-name="' + p + '" placeholder="0.00" min="0" step="0.01" style="width:100px;height:36px;font-size:13px" oninput="updateManualPreview()"/>' +
-    '<span style="font-size:12px;color:var(--tx2)">ر</span>' +
-    '</div>'
-  ).join("");
+  el.innerHTML = manualRows(people, []);
+  el.oninput = updateManualPreview;
   updateManualPreview();
 }
 
-function getManualSplits() {
-  return [...document.querySelectorAll(".manual-inp")]
+function getManualSplits(boxId) {
+  return [...document.querySelectorAll("#" + boxId + " .manual-inp")]
     .map(inp => ({ name: inp.dataset.name, amount: parseFloat(inp.value) || 0 }))
     .filter(x => x.amount > 0);
 }
 
+// ترجع رسالة الخطأ، أو "" لو الأنصبة مظبوطة
+function manualSplitsError(ms, amount) {
+  if (!ms.length) return "حدد نصيب كل شخص";
+  const total = ms.reduce((s,x) => s + x.amount, 0);
+  return Math.abs(total - amount) > 0.01 ? "مجموع النصيبات ("+total.toFixed(2)+") مش مساوي المبلغ ("+amount.toFixed(2)+")" : "";
+}
+
 function updateManualPreview() {
   const total = parseFloat(document.getElementById("exp-amount").value) || 0;
-  const splits = getManualSplits();
+  const splits = getManualSplits("manual-splits");
   const splitTotal = splits.reduce((s,x) => s + x.amount, 0);
   const prev = document.getElementById("manual-preview");
   if (splitTotal > 0) {
@@ -1012,15 +1018,11 @@ function updateManualPreview() {
 }
 
 function renderAddForm() {
-  document.getElementById("exp-payer").innerHTML = people.map(p=>'<option value="'+p+'">'+p+'</option>').join("");
+  document.getElementById("exp-payer").innerHTML = people.map(p=>'<option value="'+esc(p)+'">'+esc(p)+'</option>').join("");
   if (!document.getElementById("exp-date").value) document.getElementById("exp-date").value = new Date().toISOString().split("T")[0];
   document.getElementById("deductions-list").innerHTML="";
   document.getElementById("shared-preview").style.display="none";
-  splitType = "equal";
-  document.getElementById("split-type-equal").classList.add("on");
-  document.getElementById("split-type-manual").classList.remove("on");
-  document.getElementById("split-equal-section").style.display = "";
-  document.getElementById("split-manual-section").style.display = "none";
+  setSplitType("equal");
   renderSplitChips(people);
 }
 function renderSplitChips(sel) {
@@ -1039,8 +1041,8 @@ document.getElementById("add-deduct-btn").onclick = () => {
   if (!people.length){toast("أضف أشخاصاً أولاً","error");return}
   const c=document.getElementById("deductions-list");
   const row=document.createElement("div"); row.className="dr";
-  const opts=people.map(p=>'<option value="'+p+'">'+p+'</option>').join("");
-  const chips=people.map(p=>'<div class="dr-chip">'+p+'</div>').join("");
+  const opts=people.map(p=>'<option value="'+esc(p)+'">'+esc(p)+'</option>').join("");
+  const chips=people.map(p=>'<div class="dr-chip">'+esc(p)+'</div>').join("");
   row.innerHTML='<div class="dr-top"><span class="dr-lbl">✂️ خصم لـ</span><select>'+opts+'</select><input type="number" placeholder="المبلغ" min="0" step="0.01"/><button class="rm">×</button></div><div class="dr-sub">يتوزع على:</div><div class="dr-chips">'+chips+'</div>';
   row.querySelector(".rm").onclick=()=>{row.remove();updatePreview()};
   const sel=row.querySelector("select");
@@ -1071,17 +1073,16 @@ document.getElementById("add-exp-btn").onclick = async () => {
   const amount=parseFloat(document.getElementById("exp-amount").value);
   const payer=document.getElementById("exp-payer").value;
   const date=document.getElementById("exp-date").value;
-  const deds=getDeductions();
+  const deds=splitType==="manual"?[]:getDeductions();
   const td=deds.reduce((s,d)=>s+d.amount,0);
   if(!name||!amount||amount<=0){toast("اكتب اسم المصروف والمبلغ","error");return}
 
   let split=[], manualSplits=[], useManual=false;
 
   if (splitType === "manual") {
-    const ms = getManualSplits();
-    if (!ms.length){toast("حدد نصيب كل شخص","error");return}
-    const msTotal = ms.reduce((s,x)=>s+x.amount,0);
-    if (Math.abs(msTotal - amount) > 0.01){toast("مجموع النصيبات ("+msTotal.toFixed(2)+") مش مساوي المبلغ ("+amount.toFixed(2)+")","error");return}
+    const ms = getManualSplits("manual-splits");
+    const err = manualSplitsError(ms, amount);
+    if (err){toast(err,"error");return}
     split = ms.map(x=>x.name);
     manualSplits = ms;
     useManual = true;
@@ -1097,11 +1098,7 @@ document.getElementById("add-exp-btn").onclick = async () => {
   document.getElementById("exp-amount").value="";
   document.getElementById("deductions-list").innerHTML="";
   document.getElementById("shared-preview").style.display="none";
-  splitType = "equal";
-  document.getElementById("split-type-equal").classList.add("on");
-  document.getElementById("split-type-manual").classList.remove("on");
-  document.getElementById("split-equal-section").style.display = "";
-  document.getElementById("split-manual-section").style.display = "none";
+  setSplitType("equal");
   renderSplitChips(people);
   toast("✓ تم إضافة المصروف");
   document.getElementById("tab-expenses").click();
@@ -1115,14 +1112,14 @@ function renderExpenses(){
   strip.style.display="flex";
   document.getElementById("exp-total-val").textContent=expenses.reduce((s,e)=>s+e.amount,0).toFixed(2)+" ر";
   el.innerHTML=expenses.map(e=>{
-    const deds=e.deductions||[]; const td=deds.reduce((s,d)=>s+d.amount,0); const sh=e.amount-td;
-    const tags=deds.map(d=>'<span class="etag">✂️ '+d.person+': '+d.amount.toFixed(2)+' ر</span>').join("");
+    const deds=e.useManual?[]:e.deductions||[]; const td=deds.reduce((s,d)=>s+d.amount,0); const sh=e.amount-td;
+    const tags=deds.map(d=>'<span class="etag">✂️ '+esc(d.person)+': '+d.amount.toFixed(2)+' ر</span>').join("");
     const dl=td>0?"<br>مشترك: <strong>"+sh.toFixed(2)+" ر</strong> "+tags:"";
-    const manualInfo = e.useManual && e.manualSplits ? "<br>"+e.manualSplits.map(ms=>'<span class="etag">'+ms.name+': '+ms.amount.toFixed(2)+' ر</span>').join("") : "";
-    const del=isAdmin?'<button class="delbtn" data-id="'+e.id+'">🗑</button>':"";
-    const editBtn=isAdmin?'<button class="edit-btn" data-id="'+e.id+'">✏️ تعديل</button>':"";
-    const waBtn='<button class="wa-btn" data-id="'+e.id+'">📤</button>';
-    return '<div class="ei"><div style="flex:1;min-width:0"><div class="en">'+e.name+'</div><div class="em">💳 '+e.payer+' · 👥 '+e.split.join("، ")+(e.date?" · "+e.date:"")+dl+manualInfo+'</div></div><div style="display:flex;align-items:center;gap:5px;flex-shrink:0"><span class="ea">'+e.amount.toFixed(2)+' ر</span>'+editBtn+del+waBtn+'</div></div>';
+    const manualInfo = e.useManual && e.manualSplits ? "<br>"+e.manualSplits.map(ms=>'<span class="etag">'+esc(ms.name)+': '+ms.amount.toFixed(2)+' ر</span>').join("") : "";
+    const del=isAdmin?'<button class="delbtn" data-id="'+esc(e.id)+'">🗑</button>':"";
+    const editBtn=isAdmin?'<button class="edit-btn" data-id="'+esc(e.id)+'">✏️ تعديل</button>':"";
+    const waBtn='<button class="wa-btn" data-id="'+esc(e.id)+'">📤</button>';
+    return '<div class="ei"><div style="flex:1;min-width:0"><div class="en">'+esc(e.name)+'</div><div class="em">💳 '+esc(e.payer)+' · 👥 '+esc(e.split.join("، "))+(e.date?" · "+esc(e.date):"")+dl+manualInfo+'</div></div><div style="display:flex;align-items:center;gap:5px;flex-shrink:0"><span class="ea">'+e.amount.toFixed(2)+' ر</span>'+editBtn+del+waBtn+'</div></div>';
   }).join("");
   if(isAdmin) {
     el.querySelectorAll(".delbtn").forEach(btn=>{
@@ -1147,21 +1144,22 @@ function renderExpenses(){
 }
 
 // ── BALANCES ──
-function calcBalances(){
-  const bal={};people.forEach(p=>bal[p]=0);
-  expenses.forEach(e=>{
-    const deds=e.deductions||[];const td=deds.reduce((s,d)=>s+d.amount,0);
-    bal[e.payer]=(bal[e.payer]||0)+e.amount;
+function calcBalances(ppl=people, exps=expenses, pays=payments){
+  const bal={};ppl.forEach(p=>bal[p]=0);
+  exps.forEach(e=>{
+    const amount=e.amount||0;
+    if(e.payer) bal[e.payer]=(bal[e.payer]||0)+amount;
     if (e.useManual && e.manualSplits && e.manualSplits.length) {
-      // تقسيم يدوي
+      // تقسيم يدوي: الأنصبة تغطي المبلغ كله، فالخصومات لا تُحسب
       e.manualSplits.forEach(ms=>{bal[ms.name]=(bal[ms.name]||0)-ms.amount});
-    } else {
-      const sh=e.amount-td;
-      e.split.forEach(p=>{bal[p]=(bal[p]||0)-sh/e.split.length});
+      return;
     }
+    const deds=e.deductions||[];const sh=amount-deds.reduce((s,d)=>s+d.amount,0);
+    const split=e.split||[];
+    split.forEach(p=>{bal[p]=(bal[p]||0)-sh/split.length});
     deds.forEach(d=>{if(d.onPeople&&d.onPeople.length){const s2=d.amount/d.onPeople.length;d.onPeople.forEach(p=>{bal[p]=(bal[p]||0)-s2})}});
   });
-  payments.forEach(p=>{
+  pays.forEach(p=>{
     if (p.type === "dep" || p.to === "__deposit__") {
       // إيداع: يزيد رصيد الشخص فقط (مش بيخصم من أحد)
       bal[p.from]=(bal[p.from]||0)+p.amount;
@@ -1189,7 +1187,7 @@ function renderResult(){
     const b=bal[p]||0;const cls=b>0.01?"pos":b<-0.01?"neg":"zer";
     const lbl=b>0.01?"له فلوس 💚":b<-0.01?"عليه فلوس 🔴":"متساوي ✓";
     const glow=b>0.01?'<div class="bc-gp"></div>':b<-0.01?'<div class="bc-gn"></div>':"";
-    return '<div class="bc">'+glow+'<div><div class="bn">'+p+'</div><div class="bl2">'+lbl+'</div></div><div class="ba '+cls+'">'+(b>0?"+":"")+b.toFixed(2)+' ر</div></div>';
+    return '<div class="bc">'+glow+'<div><div class="bn">'+esc(p)+'</div><div class="bl2">'+lbl+'</div></div><div class="ba '+cls+'">'+(b>0?"+":"")+b.toFixed(2)+' ر</div></div>';
   }).join("");
   const txns=calcSettlements(calcBalances());
   const sl=document.getElementById("settlements");
@@ -1199,12 +1197,12 @@ function renderResult(){
       : '<div class="empty"><div class="empty-icon">✅</div>الحسابات متساوية! مفيش أحد يدفع لحد</div>';
   } else {
     sl.innerHTML = txns.map(t => {
-      const fromAv = t.from.charAt(0);
-      const toAv = t.to.charAt(0);
+      const fromAv = esc(t.from.charAt(0));
+      const toAv = esc(t.to.charAt(0));
       return '<div class="si">' +
         '<div class="si-from-wrap">' +
           '<div class="si-avatar red">' + fromAv + '</div>' +
-          '<span class="si-name red">' + t.from + '</span>' +
+          '<span class="si-name red">' + esc(t.from) + '</span>' +
         '</div>' +
         '<div class="si-arrow-wrap">' +
           '<div class="si-arrow-line"></div>' +
@@ -1212,7 +1210,7 @@ function renderResult(){
         '</div>' +
         '<div class="si-to-wrap">' +
           '<div class="si-avatar green">' + toAv + '</div>' +
-          '<span class="si-name green">' + t.to + '</span>' +
+          '<span class="si-name green">' + esc(t.to) + '</span>' +
         '</div>' +
         '<span class="sv">' + t.amount.toFixed(2) + ' ر</span>' +
       '</div>';
@@ -1221,8 +1219,8 @@ function renderResult(){
   if(isAdmin){
     const pf=document.getElementById("pay-from"),pt=document.getElementById("pay-to");
     const cf=pf.value,ct=pt.value;
-    pf.innerHTML=people.map(p=>'<option value="'+p+'">'+p+'</option>').join("");
-    pt.innerHTML=people.map(p=>'<option value="'+p+'">'+p+'</option>').join("");
+    pf.innerHTML=people.map(p=>'<option value="'+esc(p)+'">'+esc(p)+'</option>').join("");
+    pt.innerHTML=people.map(p=>'<option value="'+esc(p)+'">'+esc(p)+'</option>').join("");
     if(people.includes(cf))pf.value=cf;if(people.includes(ct))pt.value=ct;
     if(!document.getElementById("pay-date").value)document.getElementById("pay-date").value=new Date().toISOString().split("T")[0];
   }
@@ -1274,12 +1272,12 @@ function renderPayLog(){
   if(!payments.length){el.innerHTML="";return}
   el.innerHTML='<div class="plog-title">سجل الدفعات والإيداعات</div>'+
     payments.map(p=>{
-      const del=isAdmin?'<button class="pi-del" data-id="'+p.id+'">🗑</button>':"";
+      const del=isAdmin?'<button class="pi-del" data-id="'+esc(p.id)+'">🗑</button>':"";
       const isDeposit = p.type==="dep" || p.to==="__deposit__";
       const word = isDeposit ? "أودع في المجموعة" : "دفع لـ";
-      const toSpan = isDeposit ? "" : '<span class="pi-to">'+p.to+'</span>';
+      const toSpan = isDeposit ? "" : '<span class="pi-to">'+esc(p.to)+'</span>';
       const icon = isDeposit ? "💰" : "💸";
-      return '<div class="plog-item">'+icon+' <span class="pi-from">'+p.from+'</span><span class="pi-word">'+word+'</span>'+toSpan+'<span class="pi-amt">'+p.amount.toFixed(2)+' ر</span><span class="pi-date">'+(p.date||"")+'</span>'+del+'</div>';
+      return '<div class="plog-item">'+icon+' <span class="pi-from">'+esc(p.from)+'</span><span class="pi-word">'+word+'</span>'+toSpan+'<span class="pi-amt">'+p.amount.toFixed(2)+' ر</span><span class="pi-date">'+esc(p.date)+'</span>'+del+'</div>';
     }).join("");
   if(isAdmin) el.querySelectorAll(".pi-del").forEach(btn=>{
     btn.onclick=async()=>{if(!confirm("حذف هذه الدفعة؟"))return;await deleteDoc(doc(db,"groups/"+currentGroup.id+"/payments",btn.dataset.id));toast("تم الحذف","error");renderResult()};
@@ -1296,7 +1294,7 @@ window.openEditModal = function(expId) {
   document.getElementById("edit-name").value = exp.name;
   document.getElementById("edit-amount").value = exp.amount;
   document.getElementById("edit-date").value = exp.date || "";
-  document.getElementById("edit-payer").innerHTML = people.map(p => '<option value="'+p+'"'+(p===exp.payer?' selected':'')+'>'+p+'</option>').join("");
+  document.getElementById("edit-payer").innerHTML = people.map(p => '<option value="'+esc(p)+'"'+(p===exp.payer?' selected':'')+'>'+esc(p)+'</option>').join("");
   // split chips
   const sc = document.getElementById("edit-split-chips");
   sc.innerHTML = "";
@@ -1307,6 +1305,9 @@ window.openEditModal = function(expId) {
     d.onclick = () => d.classList.toggle("on");
     sc.appendChild(d);
   });
+  sc.style.display = exp.useManual ? "none" : "";
+  const ms = exp.useManual ? exp.manualSplits || [] : [];
+  document.getElementById("edit-manual-splits").innerHTML = exp.useManual ? manualRows([...new Set([...people, ...ms.map(x => x.name)])], ms) : "";
   document.getElementById("edit-overlay").classList.add("on");
 };
 
@@ -1321,12 +1322,14 @@ document.getElementById("edit-save-btn").onclick = async () => {
   const amount = parseFloat(document.getElementById("edit-amount").value);
   const payer = document.getElementById("edit-payer").value;
   const date = document.getElementById("edit-date").value;
-  const split = [...document.querySelectorAll("#edit-split-chips div.on")].map(e => e.textContent);
-  if (!name || !amount || amount <= 0) { toast("اكتب الاسم والمبلغ","error"); return; }
-  if (!split.length) { toast("اختر على مين يتوزع","error"); return; }
   const oldExp = expenses.find(e => e.id === editingExpenseId);
+  const manualSplits = oldExp.useManual ? getManualSplits("edit-manual-splits") : [];
+  const split = oldExp.useManual ? manualSplits.map(x => x.name) : [...document.querySelectorAll("#edit-split-chips div.on")].map(e => e.textContent);
+  if (!name || !amount || amount <= 0) { toast("اكتب الاسم والمبلغ","error"); return; }
+  const err = oldExp.useManual ? manualSplitsError(manualSplits, amount) : split.length ? "" : "اختر على مين يتوزع";
+  if (err) { toast(err,"error"); return; }
   await setDoc(doc(db,"groups/"+currentGroup.id+"/expenses",editingExpenseId), {
-    ...oldExp, name, amount, payer, date, split, ts: oldExp.ts
+    ...oldExp, name, amount, payer, date, split, manualSplits, deductions: oldExp.useManual ? [] : oldExp.deductions || [], ts: oldExp.ts
   });
   document.getElementById("edit-overlay").classList.remove("on");
   editingExpenseId = null;
@@ -1392,8 +1395,8 @@ function renderReport() {
 
     html += '<div class="report-person-card">';
     html += '<div style="display:flex;align-items:center;gap:10px;margin-bottom:14px">';
-    html +=   '<div style="width:40px;height:40px;border-radius:50%;background:linear-gradient(135deg,var(--gold),var(--gold2));display:flex;align-items:center;justify-content:center;font-size:18px;font-weight:800;color:#0D0D0D;flex-shrink:0">'+p.charAt(0)+'</div>';
-    html +=   '<div class="report-person-name" style="margin:0">'+p+'</div>';
+    html +=   '<div style="width:40px;height:40px;border-radius:50%;background:linear-gradient(135deg,var(--gold),var(--gold2));display:flex;align-items:center;justify-content:center;font-size:18px;font-weight:800;color:#0D0D0D;flex-shrink:0">'+esc(p.charAt(0))+'</div>';
+    html +=   '<div class="report-person-name" style="margin:0">'+esc(p)+'</div>';
     html +=   '<div style="margin-right:auto;padding:4px 12px;border-radius:10px;font-size:13px;font-weight:700;'+
               (net>0.01?'background:var(--greenbg);color:var(--greentx)':net<-0.01?'background:var(--redbg);color:var(--redtx)':'background:var(--sur2);color:var(--tx3)')+
               '">'+netTxt+'</div>';
@@ -1445,9 +1448,9 @@ function renderReport() {
     html += '<div class="report-section-title">التسويات المطلوبة</div>';
     txns.forEach(t => {
       html += '<div style="display:flex;align-items:center;gap:8px;background:var(--sur);border-radius:var(--rs);border:1px solid var(--bd);padding:10px 13px;margin-bottom:7px;font-size:13px">';
-      html += '<span style="font-weight:700;color:var(--redtx)">'+t.from+'</span>';
+      html += '<span style="font-weight:700;color:var(--redtx)">'+esc(t.from)+'</span>';
       html += '<span style="color:var(--tx3)">يدفع لـ</span>';
-      html += '<span style="font-weight:700;color:var(--greentx)">'+t.to+'</span>';
+      html += '<span style="font-weight:700;color:var(--greentx)">'+esc(t.to)+'</span>';
       html += '<span style="margin-right:auto;font-weight:700;color:var(--gold)">'+t.amount.toFixed(2)+' ر</span>';
       html += '</div>';
     });
@@ -1556,7 +1559,7 @@ function exportPDF() {
   <div class="cover">
     <div class="cover-logo">🪙</div>
     <div class="cover-title">فا<span>صل</span></div>
-    <div class="cover-group">${currentGroup.name}</div>
+    <div class="cover-group">${esc(currentGroup.name)}</div>
     <div class="cover-sub">تاريخ التقرير: ${date}</div>
   </div>
 
@@ -1577,7 +1580,7 @@ function exportPDF() {
     html += '<div style="text-align:center;padding:16px;background:#1E1E1E;border-radius:12px;color:#90D8AA;font-weight:700;border:1px solid rgba(82,192,122,.2)">✅ الحسابات متساوية! مفيش أحد يدفع لحد</div>';
   } else {
     txns.forEach(t => {
-      html += `<div class="settle-item"><span class="settle-from">${t.from}</span><span class="settle-arrow">←</span><span class="settle-to">${t.to}</span><span class="settle-amt">${t.amount.toFixed(2)} ر</span></div>`;
+      html += `<div class="settle-item"><span class="settle-from">${esc(t.from)}</span><span class="settle-arrow">←</span><span class="settle-to">${esc(t.to)}</span><span class="settle-amt">${t.amount.toFixed(2)} ر</span></div>`;
     });
   }
 
@@ -1606,8 +1609,8 @@ function exportPDF() {
     const netTxt = net>0.01?"له "+net.toFixed(2)+" ر":net<-0.01?"عليه "+Math.abs(net).toFixed(2)+" ر":"متساوي";
     const cardCls = net>0.01?"pos-card":net<-0.01?"neg-card":"";
     html += `<div class="person-card ${cardCls}">
-      <div class="person-avatar">${p.charAt(0)}</div>
-      <div class="person-name">${p}</div>
+      <div class="person-avatar">${esc(p.charAt(0))}</div>
+      <div class="person-name">${esc(p)}</div>
       <div class="person-row"><span>🍽️ إجمالي ما استهلك</span><span>${consumed.toFixed(2)} ر</span></div>
       <div class="person-net"><label>📊 الصافي</label><span class="${netCls}">${netTxt}</span></div>
     </div>`;
@@ -1620,7 +1623,7 @@ function exportPDF() {
   if (expenses.length) {
     html += '<div class="section"><div class="section-title">تفاصيل المصاريف</div><table><thead><tr><th>المصروف</th><th>المبلغ</th><th>الدافع</th><th>التاريخ</th></tr></thead><tbody>';
     expenses.forEach(e => {
-      html += `<tr><td>${e.name}</td><td class="td-amount">${e.amount.toFixed(2)} ر</td><td>${e.payer}</td><td>${e.date||""}</td></tr>`;
+      html += `<tr><td>${esc(e.name)}</td><td class="td-amount">${e.amount.toFixed(2)} ر</td><td>${esc(e.payer)}</td><td>${esc(e.date)}</td></tr>`;
     });
     html += '</tbody></table></div>';
   }
