@@ -1,0 +1,63 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // كلمة سر المجموعة ← رقمها. تُقرأ بالكلمة نفسها فقط، ولا يمكن عرض القائمة
+    match /codes/{code} {
+      allow get: if request.auth != null;
+      allow create: if request.auth != null
+        && getAfter(/databases/$(database)/documents/groups/$(request.resource.data.gid)).data.adminUid == request.auth.uid;
+      allow delete: if request.auth != null
+        && get(/databases/$(database)/documents/groups/$(resource.data.gid)).data.adminUid == request.auth.uid;
+    }
+
+    match /groups/{gid} {
+      function group() {
+        return get(/databases/$(database)/documents/groups/$(gid)).data;
+      }
+      function isAdmin() {
+        return request.auth != null && request.auth.uid == group().adminUid;
+      }
+      // تغيير كلمة السر يُخرج كل من دخل بالقديمة
+      function isMember() {
+        return request.auth != null
+          && get(/databases/$(database)/documents/groups/$(gid)/members/$(request.auth.uid)).data.code == group().memberPass;
+      }
+
+      allow read: if request.auth != null && resource.data.adminUid == request.auth.uid;
+      allow get: if isMember();
+      allow create: if request.auth != null
+        && request.resource.data.adminUid == request.auth.uid;
+      allow update: if request.auth != null
+        && resource.data.adminUid == request.auth.uid
+        && request.resource.data.adminUid == request.auth.uid;
+      allow delete: if request.auth != null
+        && resource.data.adminUid == request.auth.uid;
+
+      match /members/{uid} {
+        allow create, update: if request.auth != null
+          && request.auth.uid == uid
+          && request.resource.data.code == group().memberPass;
+        allow read, delete: if isAdmin();
+      }
+      match /expenses/{id} {
+        allow read: if isAdmin() || isMember();
+        allow create: if (isAdmin() || isMember())
+          && group().get('archived', false) != true
+          && request.resource.data.name is string
+          && request.resource.data.payer is string
+          && request.resource.data.split is list
+          && request.resource.data.amount is number
+          && request.resource.data.amount > 0;
+        allow update, delete: if isAdmin();
+      }
+      match /people/{id} {
+        allow read: if isAdmin() || isMember();
+        allow write: if isAdmin();
+      }
+      match /payments/{id} {
+        allow read: if isAdmin() || isMember();
+        allow write: if isAdmin();
+      }
+    }
+  }
+}
