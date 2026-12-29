@@ -3,14 +3,14 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
-const src = readFileSync(new URL("./index.html", import.meta.url), "utf8");
-const pick = (from, to) => { const a = src.indexOf(from), b = src.indexOf(to, a); assert.ok(a >= 0 && b > a, from); return src.slice(a, b); };
-const { calcBalances, manualSplitsError, isPersonUsed, esc } = new Function("people", "expenses", "payments",
-  pick("function esc(", "function showErr(") + pick("function manualSplitsError(", "function updateManualPreview(") +
-  pick("function isPersonUsed(", "function renderPeople(") + pick("function calcBalances(", "function calcSettlements(") + "return {calcBalances, manualSplitsError, isPersonUsed, esc}")([], [], []);
-
 const manual = { amount: 100, payer: "A", split: ["A", "B"], useManual: true, manualSplits: [{ name: "A", amount: 10 }, { name: "B", amount: 90 }] };
 const ded = [{ person: "B", amount: 20, onPeople: ["B"] }];
+
+const src = readFileSync(new URL("./index.html", import.meta.url), "utf8");
+const pick = (from, to) => { const a = src.indexOf(from), b = src.indexOf(to, a); assert.ok(a >= 0 && b > a, from); return src.slice(a, b); };
+const { calcBalances, manualSplitsError, isPersonUsed, consumedBy, esc } = new Function("people", "expenses", "payments",
+  pick("function esc(", "function showErr(") + pick("function manualSplitsError(", "function updateManualPreview(") +
+  pick("function isPersonUsed(", "function renderPeople(") + pick("function calcBalances(", "function calcSettlements(") + "return {calcBalances, manualSplitsError, isPersonUsed, consumedBy, esc}")([], [manual, { amount: 100, payer: "A", split: ["A", "B"], deductions: ded }], []);
 
 test("balances", () => {
   assert.deepEqual(calcBalances(["A", "B"], [manual], []), { A: 90, B: -90 });
@@ -31,4 +31,8 @@ test("a person with records cannot be deleted", () => {
   for (const n of ["A", "B", "C", "D"]) assert.ok(isPersonUsed(n, [exp], []), n);
   assert.ok(isPersonUsed("E", [], [{ from: "A", to: "E" }]));
   assert.ok(!isPersonUsed("Z", [exp], [{ from: "A", to: "E" }]));
+});
+test("consumption adds up to total spending", () => {
+  assert.equal(consumedBy("A"), 50);
+  assert.equal(consumedBy("B"), 150);
 });
