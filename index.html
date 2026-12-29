@@ -349,7 +349,7 @@ select option{background:var(--bg3)}
       <div class="modal-iw"><label>اسم المجموعة</label><input class="modal-inp" type="text" id="ng-name" placeholder="رحلة الغردقة، أصحاب الشغل..."/></div>
       <div class="modal-iw">
         <label>كلمة سر الأعضاء</label>
-        <input class="modal-inp" type="text" id="ng-pass" placeholder="كلمة السر للأعضاء"/>
+        <input class="modal-inp" type="text" id="ng-pass" placeholder="8 أحرف على الأقل"/>
         <span class="modal-hint">الأعضاء هيستخدموها للدخول — يقدروا يضيفوا بس</span>
       </div>
       <div class="auth-err" id="ng-err"></div>
@@ -525,6 +525,7 @@ const fbApp = initializeApp(fbConfig);
 const auth = getAuth(fbApp);
 const db = getFirestore(fbApp);
 // كلمة السر ← رقم المجموعة (القواعد في firestore.rules)
+const PASS_MIN = 8, PASS_SHORT = "كلمة السر لازم تكون 8 أحرف على الأقل"; // نفس الحد في firestore.rules
 const codeRef = pass => doc(db, "codes", "p:" + encodeURIComponent(pass));
 
 // ── LOGO ──
@@ -554,6 +555,8 @@ function hideErr(el) { el.style.display = "none"; }
 // يعطّل الزر أثناء الحفظ حتى لا يتسجل مرتين
 function onSave(btn, fn) {
   btn.onclick = async () => {
+    // من غير إنترنت Firestore بينتظر للأبد والزر يفضل معطّل
+    if (!navigator.onLine) { toast("مفيش إنترنت — حاول تاني لما يرجع","error"); return; }
     btn.disabled = true;
     try { await fn(); }
     catch(e) { console.error(e); toast("حصل خطأ، حاول تاني","error"); }
@@ -704,7 +707,7 @@ function loadGroups() {
         getDocs(collection(db, "groups/" + g.id + "/payments"))
       ]);
       const ppl = pSnap.docs.map(d => d.data().name);
-      const exps = eSnap.docs.map(d => d.data());
+      const exps = eSnap.docs.map(readExpense);
       const pays = paySnap.docs.map(d => d.data());
       const total = exps.reduce((s,e) => s + (e.amount||0), 0);
       const lastExp = [...exps].sort((a,b) => (b.ts||0)-(a.ts||0))[0];
@@ -846,6 +849,7 @@ window.gcEditPass = async (e, gid, cur, msg = "كلمة السر الجديدة 
   document.querySelectorAll(".gc-dropdown.on").forEach(d=>d.classList.remove("on"));
   const newPass = (prompt(msg, initial) || "").trim();
   if (!newPass || newPass===cur) return;
+  if (newPass.length < PASS_MIN) { alert(PASS_SHORT); return; }
   try {
     if ((await getDoc(codeRef(newPass))).exists()) {
       alert("كلمة السر دي موجودة بالفعل عند مجموعة تانية — اختار كلمة تانية");
@@ -884,6 +888,7 @@ onSave(document.getElementById("ng-create-btn"), async () => {
   const errEl = document.getElementById("ng-err");
   hideErr(errEl);
   if (!name||!pass) { showErr(errEl,"اكتب اسم المجموعة وكلمة السر"); return; }
+  if (pass.length < PASS_MIN) { showErr(errEl,PASS_SHORT); return; }
   // تحقق إن الكلمة مش موجودة عند حد تاني
   if ((await getDoc(codeRef(pass))).exists()) {
     showErr(errEl,"كلمة السر دي موجودة بالفعل عند مجموعة تانية — اختار كلمة تانية");
@@ -917,7 +922,7 @@ function openGroupAs(group, memberName, admin) {
   if (unsubP) unsubP(); if (unsubE) unsubE(); if (unsubPay) unsubPay();
   const base = "groups/"+group.id;
   unsubP = onSnapshot(collection(db,base+"/people"), snap => { people=snap.docs.map(d=>d.data().name).sort(); renderPeople(); });
-  unsubE = onSnapshot(collection(db,base+"/expenses"), snap => { expenses=snap.docs.map(d=>({...d.data(),id:d.id})).sort((a,b)=>b.ts-a.ts); renderExpenses(); });
+  unsubE = onSnapshot(collection(db,base+"/expenses"), snap => { expenses=snap.docs.map(readExpense).sort((a,b)=>b.ts-a.ts); renderExpenses(); if(document.getElementById("pg-result").classList.contains("on")) renderResult(); });
   unsubPay = onSnapshot(collection(db,base+"/payments"), snap => { payments=snap.docs.map(d=>({...d.data(),id:d.id})).sort((a,b)=>b.ts-a.ts); if(document.getElementById("pg-result").classList.contains("on")) renderResult(); });
 }
 
@@ -942,6 +947,11 @@ function goTab(name) {
 }
 
 // ── PEOPLE ──
+// أي عضو يقدر يكتب مصروف، فالقوائم التالفة تُستبعد هنا حتى لا توقف العرض
+function readExpense(d) {
+  const e = d.data(), valid = v => Array.isArray(v) ? v.filter(x => x && typeof x.amount==="number") : [];
+  return {...e, id:d.id, manualSplits:valid(e.manualSplits), deductions:valid(e.deductions).filter(x => Array.isArray(x.onPeople))};
+}
 function isPersonUsed(name, exps, pays) {
   return exps.some(e => e.payer===name || (e.split||[]).includes(name) || (e.deductions||[]).some(d => d.person===name || (d.onPeople||[]).includes(name)))
     || pays.some(p => p.from===name || p.to===name);
@@ -957,8 +967,8 @@ function renderPeople() {
     onSave(btn, async () => {
       const name = btn.dataset.name, base = "groups/"+currentGroup.id;
       if(!confirm("حذف "+name+"؟")) return;
-      const [exps, pays] = await Promise.all(["expenses","payments"].map(async c => (await getDocs(collection(db,base+"/"+c))).docs.map(d=>d.data())));
-      if (isPersonUsed(name, exps, pays)) { toast("مينفعش تحذف "+name+" — عليه مصاريف أو دفعات مسجلة","error"); return; }
+      const [exps, pays] = await Promise.all(["expenses","payments"].map(c => getDocs(collection(db,base+"/"+c))));
+      if (isPersonUsed(name, exps.docs.map(readExpense), pays.docs.map(d=>d.data()))) { toast("مينفعش تحذف "+name+" — عليه مصاريف أو دفعات مسجلة","error"); return; }
       await deleteDoc(doc(db,base+"/people",name));
     });
   });

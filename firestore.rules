@@ -17,6 +17,10 @@ service cloud.firestore {
       function isAdmin() {
         return request.auth != null && request.auth.uid == group().adminUid;
       }
+      // المجموعات القديمة بكلمة قصيرة تفضل شغالة لحد ما كلمتها تتغير
+      function strongPass() {
+        return request.resource.data.memberPass is string && request.resource.data.memberPass.size() >= 8;
+      }
       // تغيير كلمة السر يُخرج كل من دخل بالقديمة
       function isMember() {
         return request.auth != null
@@ -26,10 +30,12 @@ service cloud.firestore {
       allow read: if request.auth != null && resource.data.adminUid == request.auth.uid;
       allow get: if isMember();
       allow create: if request.auth != null
-        && request.resource.data.adminUid == request.auth.uid;
+        && request.resource.data.adminUid == request.auth.uid
+        && strongPass();
       allow update: if request.auth != null
         && resource.data.adminUid == request.auth.uid
-        && request.resource.data.adminUid == request.auth.uid;
+        && request.resource.data.adminUid == request.auth.uid
+        && (request.resource.data.get('memberPass', '') == resource.data.get('memberPass', '') || strongPass());
       allow delete: if request.auth != null
         && resource.data.adminUid == request.auth.uid;
 
@@ -46,6 +52,8 @@ service cloud.firestore {
           && request.resource.data.name is string
           && request.resource.data.payer is string
           && request.resource.data.split is list
+          && request.resource.data.deductions is list
+          && request.resource.data.manualSplits is list
           && request.resource.data.amount is number
           && request.resource.data.amount > 0;
         allow update, delete: if isAdmin();

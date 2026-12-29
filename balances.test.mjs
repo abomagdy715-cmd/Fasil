@@ -8,9 +8,9 @@ const ded = [{ person: "B", amount: 20, onPeople: ["B"] }];
 
 const src = readFileSync(new URL("./index.html", import.meta.url), "utf8");
 const pick = (from, to) => { const a = src.indexOf(from), b = src.indexOf(to, a); assert.ok(a >= 0 && b > a, from); return src.slice(a, b); };
-const { calcBalances, manualSplitsError, isPersonUsed, consumedBy, esc } = new Function("people", "expenses", "payments",
+const { calcBalances, manualSplitsError, isPersonUsed, readExpense, consumedBy, esc } = new Function("people", "expenses", "payments",
   pick("function esc(", "function showErr(") + pick("function manualSplitsError(", "function updateManualPreview(") +
-  pick("function isPersonUsed(", "function renderPeople(") + pick("function calcBalances(", "function calcSettlements(") + "return {calcBalances, manualSplitsError, isPersonUsed, consumedBy, esc}")([], [manual, { amount: 100, payer: "A", split: ["A", "B"], deductions: ded }], []);
+  pick("function readExpense(", "function renderPeople(") + pick("function calcBalances(", "function calcSettlements(") + "return {calcBalances, manualSplitsError, isPersonUsed, readExpense, consumedBy, esc}")([], [manual, { amount: 100, payer: "A", split: ["A", "B"], deductions: ded }], []);
 
 test("balances", () => {
   assert.deepEqual(calcBalances(["A", "B"], [manual], []), { A: 90, B: -90 });
@@ -35,4 +35,10 @@ test("a person with records cannot be deleted", () => {
 test("consumption adds up to total spending", () => {
   assert.equal(consumedBy("A"), 50);
   assert.equal(consumedBy("B"), 150);
+});
+test("broken lists in an expense are dropped, not crashed on", () => {
+  const read = x => readExpense({ id: "1", data: () => ({ amount: 100, payer: "A", split: ["A", "B"], ...x }) });
+  assert.deepEqual(read({ deductions: "x" }).deductions, []);
+  assert.deepEqual(read({ deductions: [null, { amount: "5" }, { amount: 5, onPeople: "B" }, ...ded] }).deductions, ded);
+  assert.deepEqual(read({ manualSplits: [null, { name: "A", amount: "9" }] }).manualSplits, []);
 });
